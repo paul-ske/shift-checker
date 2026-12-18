@@ -18,6 +18,11 @@
     <h1>Shift Checker</h1>
   </header>
 
+  <div id="notice" class="banner warn" hidden>
+    <p></p>
+    <button id="notice-close" class="small">OK</button>
+  </div>
+
   <div id="import-banner" class="banner import" hidden>
     <p>Someone shared a shift setup with you. Import it? This replaces your current setup.</p>
     <div class="row">
@@ -59,6 +64,15 @@
         <p class="muted">Creates a link containing your whole setup. Anyone who opens it can import it.</p>
         <button id="share-btn" class="primary">Share setup</button>
         <p id="share-out" class="muted small" hidden></p>
+      </div>
+      <div class="card">
+        <h2>Import a shared setup</h2>
+        <p class="muted">Paste a share link here. On iPhone, a link you tap opens in Safari rather than in the Home Screen app, so paste it here to import it into the app.</p>
+        <div class="row">
+          <input type="text" id="import-input" placeholder="Paste link" autocomplete="off" autocapitalize="off" spellcheck="false" style="flex:1">
+          <button id="import-btn" class="primary">Import</button>
+        </div>
+        <p id="import-msg" class="muted small" hidden></p>
       </div>
     </section>
   </main>

@@ -57,9 +57,14 @@ export function dayStatus(worker, date) {
   };
 }
 
-/** True when no worker starts a shift on this date. */
+/** Working at any point in the day: a shift starting today, or a night shift finishing this morning. */
+export function busyOn(worker, date) {
+  return !!shiftOn(worker, date) || isOvernight(shiftOn(worker, addDays(date, -1)));
+}
+
+/** True when every worker is free all day: no shift starts and none carries over from last night. */
 export function bothOff(workers, date) {
-  return workers.every((w) => !shiftOn(w, date));
+  return workers.every((w) => !busyOn(w, date));
 }
 
 export function formatHours(shift) {
@@ -71,29 +76,45 @@ export function formatHours(shift) {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+export const MAX_CYCLE = 366;
+export const MAX_WORKERS = 6;
+
+/** "HH:MM" from a time input value (some browsers add seconds), or null if not a valid time. */
+export function cleanTime(v) {
+  const t = String(v ?? '').slice(0, 5);
+  return TIME.test(t) ? t : null;
+}
+
+export function isDate(v) {
+  return DATE.test(v ?? '');
+}
 
 function cleanShift(s) {
   if (!s || typeof s !== 'object') return null;
-  if (!TIME.test(s.start) || !TIME.test(s.end)) return null;
-  return { label: String(s.label ?? 'Shift').slice(0, 30), start: s.start, end: s.end };
+  const start = cleanTime(s.start);
+  const end = cleanTime(s.end);
+  if (!start || !end) return null;
+  return { label: String(s.label ?? 'Shift').slice(0, 30), start, end };
 }
 
 /** Validate and normalise a config from storage or a share link. Throws if unusable. */
 export function normalizeConfig(cfg) {
-  if (!cfg || !Array.isArray(cfg.workers) || cfg.workers.length === 0) {
-    throw new Error('No workers in setup');
-  }
+  const raw = Array.isArray(cfg?.workers)
+    ? cfg.workers.filter((w) => w && typeof w === 'object' && !Array.isArray(w))
+    : [];
+  if (raw.length === 0) throw new Error('No workers in setup');
   return {
-    workers: cfg.workers.slice(0, 6).map((w, i) => {
+    workers: raw.slice(0, MAX_WORKERS).map((w, i) => {
       const exceptions = {};
-      for (const [d, s] of Object.entries(w.exceptions ?? {})) {
+      const ex = w.exceptions && typeof w.exceptions === 'object' ? w.exceptions : {};
+      for (const [d, s] of Object.entries(ex)) {
         if (DATE.test(d)) exceptions[d] = cleanShift(s);
       }
       return {
         name: String(w.name ?? `Worker ${i + 1}`).slice(0, 40),
         colour: /^#[0-9a-f]{6}$/i.test(w.colour) ? w.colour : '#3b82f6',
         anchorDate: DATE.test(w.anchorDate) ? w.anchorDate : today(),
-        cycle: (Array.isArray(w.cycle) ? w.cycle : []).slice(0, 366).map(cleanShift),
+        cycle: (Array.isArray(w.cycle) ? w.cycle : []).slice(0, MAX_CYCLE).map(cleanShift),
         exceptions,
       };
     }),
@@ -113,6 +134,13 @@ export function decodeConfig(str) {
   return normalizeConfig(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
+/** Share code from a pasted link ("…#setup=CODE") or the bare code. */
+export function shareCodeFrom(text) {
+  const t = String(text ?? '').trim();
+  const m = t.match(/#setup=([A-Za-z0-9_-]+)/) ?? t.match(/^([A-Za-z0-9_-]{16,})$/);
+  return m ? m[1] : null;
+}
+
 // ---- Presets ----
 
 const day = (start = '07:00', end = '19:00') => ({ label: 'Day', start, end });
@@ -123,7 +151,8 @@ export const PRESETS = {
   '2d2n4o': { name: '2 days, 2 nights, 4 off', cycle: () => [day(), day(), night(), night(), null, null, null, null] },
   '3on3off': { name: '3 on, 3 off (days)', cycle: () => [day(), day(), day(), null, null, null] },
   monfri: {
-    name: 'Mon–Fri 9–5 (start on a Monday)',
+    name: 'Mon–Fri 9–5',
+    startsMonday: true,
     cycle: () => [1, 2, 3, 4, 5].map(() => day('09:00', '17:00')).concat([null, null]),
   },
 };

@@ -1,9 +1,11 @@
 import {
   addDays, parseDate, today, weekday, shiftOn, dayStatus, bothOff, formatHours,
-  normalizeConfig, encodeConfig, decodeConfig, PRESETS,
+  normalizeConfig, encodeConfig, decodeConfig, shareCodeFrom, cleanTime, isDate,
+  PRESETS, MAX_CYCLE, MAX_WORKERS,
 } from './shifts.js';
 
 const STORE_KEY = 'shift-checker:v1';
+const BACKUP_KEY = 'shift-checker:v1:unreadable';
 const PALETTE = ['#2563eb', '#db2777', '#059669', '#d97706', '#7c3aed', '#0891b2'];
 
 const DEFAULT_CONFIG = {
@@ -15,23 +17,44 @@ const DEFAULT_CONFIG = {
 
 // ---------- state ----------
 
+let loadProblem = null;
 let config = load();
 let selected = today();
+let lastToday = selected;
 let monthStart = selected.slice(0, 8) + '01';
 let pendingImport = null;
 
 function load() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    raw = localStorage.getItem(STORE_KEY);
     if (raw) return normalizeConfig(JSON.parse(raw));
   } catch (e) {
     console.warn('Could not read saved setup', e);
+    if (raw) {
+      // Keep the unreadable copy so it is not lost when the defaults are saved over it
+      try { localStorage.setItem(BACKUP_KEY, raw); } catch { /* storage unavailable */ }
+      loadProblem = 'Your saved setup could not be read, so the sample setup is showing. The old copy has been kept on this phone.';
+    }
   }
   return normalizeConfig(DEFAULT_CONFIG);
 }
 
 function save() {
-  localStorage.setItem(STORE_KEY, JSON.stringify(config));
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(config));
+    return true;
+  } catch (e) {
+    console.warn('Could not save', e);
+    notice('That change could not be saved on this phone, so it will be lost when the app closes. Check that Safari storage is not blocked or full.');
+    return false;
+  }
+}
+
+function notice(text) {
+  const el = $('#notice');
+  el.querySelector('p').textContent = text;
+  el.hidden = false;
 }
 
 // ---------- helpers ----------
@@ -129,6 +152,14 @@ function renderMonth() {
 
 // ----- settings -----
 
+function previewHtml(w) {
+  return Array.from({ length: 14 }, (_, k) => {
+    const date = addDays(today(), k);
+    const s = shiftOn(w, date);
+    return `<div class="${s ? 'on' : ''}">${fmt(date, { weekday: 'narrow' })}<br>${fmt(date, { day: 'numeric' })}<br>${s ? esc(s.label.slice(0, 1)) : '–'}</div>`;
+  }).join('');
+}
+
 function renderSettings() {
   const presetOptions = Object.entries(PRESETS).map(([k, p]) => `<option value="${k}">${esc(p.name)}</option>`).join('');
 
@@ -151,12 +182,6 @@ function renderSettings() {
           <button data-act="del" data-i="${i}" aria-label="Remove day">✕</button>
         </div>
       </div>`).join('');
-
-    const preview = Array.from({ length: 14 }, (_, k) => {
-      const date = addDays(today(), k);
-      const s = shiftOn(w, date);
-      return `<div class="${s ? 'on' : ''}">${fmt(date, { weekday: 'narrow' })}<br>${fmt(date, { day: 'numeric' })}<br>${s ? esc(s.label.slice(0, 1)) : '–'}</div>`;
-    }).join('');
 
     const exDates = Object.keys(w.exceptions).sort();
     const exRows = exDates.map((d) => {
@@ -187,14 +212,14 @@ function renderSettings() {
           </div>
           ${rows}
           <div class="row" style="margin-top:8px">
-            <button class="small" data-act="add-work">+ Work day</button>
-            <button class="small" data-act="add-off">+ Off day</button>
+            <button class="small" data-act="add-work" ${w.cycle.length >= MAX_CYCLE ? 'disabled' : ''}>+ Work day</button>
+            <button class="small" data-act="add-off" ${w.cycle.length >= MAX_CYCLE ? 'disabled' : ''}>+ Off day</button>
           </div>
         </div>
 
         <div class="edit-block">
           <h3>Next 14 days</h3>
-          <div class="preview">${preview}</div>
+          <div class="preview">${previewHtml(w)}</div>
         </div>
 
         <div class="edit-block">
@@ -213,7 +238,7 @@ function renderSettings() {
           </div>
         </div>
       </div>`;
-  }).join('') + (config.workers.length < 6 ? '<button id="add-worker" class="small" style="margin-bottom:12px">+ Add worker</button>' : '');
+  }).join('') + (config.workers.length < MAX_WORKERS ? '<button id="add-worker" class="small" style="margin-bottom:12px">+ Add worker</button>' : '');
 }
 
 function commit() {
@@ -221,6 +246,16 @@ function commit() {
   renderSettings();
 }
 
+/** Move a pattern that only makes sense from a Monday onto the Monday on or before its day 1. */
+function applyPreset(w, key) {
+  const p = PRESETS[key];
+  w.cycle = p.cycle();
+  if (p.startsMonday) w.anchorDate = addDays(w.anchorDate, -weekday(w.anchorDate));
+}
+
+// Field edits update the stored setup and the preview in place. The settings screen is
+// not rebuilt here: a 'change' fires when a field loses focus, often because a button was
+// tapped, and rebuilding at that moment would remove the button before the tap lands.
 function onSettingsChange(e) {
   const el = e.target;
   const card = el.closest('[data-w]');
@@ -228,8 +263,8 @@ function onSettingsChange(e) {
   const w = config.workers[+card.dataset.w];
 
   if (el.dataset.act === 'preset') {
-    if (!el.value) return;
-    w.cycle = PRESETS[el.value].cycle();
+    if (!el.value || !PRESETS[el.value]) return;
+    applyPreset(w, el.value);
     return commit();
   }
   const f = el.dataset.f;
@@ -237,20 +272,30 @@ function onSettingsChange(e) {
   if (el.dataset.i !== undefined) {
     const s = w.cycle[+el.dataset.i];
     if (!s) return;
-    if ((f === 'start' || f === 'end') && !el.value) return;
-    s[f] = f === 'label' ? el.value.trim() || 'Shift' : el.value;
+    if (f === 'label') {
+      s.label = el.value.trim().slice(0, 30) || 'Shift';
+    } else if (f === 'start' || f === 'end') {
+      const t = cleanTime(el.value);
+      if (!t) { el.value = s[f]; return; }
+      s[f] = t;
+    }
   } else if (f === 'name') {
-    w.name = el.value.trim() || 'Worker';
+    w.name = el.value.trim().slice(0, 40) || 'Worker';
   } else if (f === 'anchorDate') {
-    if (el.value) w.anchorDate = el.value;
+    if (!isDate(el.value)) { el.value = w.anchorDate; return; }
+    w.anchorDate = el.value;
   } else if (f === 'colour') {
+    if (!/^#[0-9a-f]{6}$/i.test(el.value)) return;
     w.colour = el.value;
+    card.style.setProperty('--c', w.colour);
   }
-  commit();
+  save();
+  card.querySelector('.preview').innerHTML = previewHtml(w);
 }
 
 function onSettingsClick(e) {
   if (e.target.id === 'add-worker') {
+    if (config.workers.length >= MAX_WORKERS) return;
     const used = new Set(config.workers.map((w) => w.colour));
     config.workers.push({
       name: `Worker ${config.workers.length + 1}`,
@@ -284,11 +329,15 @@ function onSettingsClick(e) {
     case 'down': [c[i + 1], c[i]] = [c[i], c[i + 1]]; break;
     case 'del': c.splice(i, 1); break;
     case 'add-work': {
+      if (c.length >= MAX_CYCLE) return;
       const last = [...c].reverse().find(Boolean);
       c.push(last ? { ...last } : { label: 'Day', start: '07:00', end: '19:00' });
       break;
     }
-    case 'add-off': c.push(null); break;
+    case 'add-off':
+      if (c.length >= MAX_CYCLE) return;
+      c.push(null);
+      break;
     case 'del-worker':
       if (!confirm(`Remove ${w.name}?`)) return;
       config.workers.splice(wi, 1);
@@ -297,12 +346,14 @@ function onSettingsClick(e) {
     case 'add-ex': {
       const v = (k) => card.querySelector(`[data-new="${k}"]`).value;
       const date = v('date');
-      if (!date) return;
+      if (!isDate(date)) return;
       if (v('kind') === 'off') {
         w.exceptions[date] = null;
       } else {
-        if (!v('start') || !v('end')) return;
-        w.exceptions[date] = { label: v('label').trim() || 'Shift', start: v('start'), end: v('end') };
+        const start = cleanTime(v('start'));
+        const end = cleanTime(v('end'));
+        if (!start || !end) return;
+        w.exceptions[date] = { label: v('label').trim().slice(0, 30) || 'Shift', start, end };
       }
       break;
     }
@@ -333,22 +384,48 @@ async function share() {
   out.hidden = false;
 }
 
-function checkImportLink() {
-  const m = location.hash.match(/^#setup=([A-Za-z0-9_-]+)/);
-  if (!m) return;
+const isInstalled = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+function offerImport(code, fromLink) {
+  $('#import-yes').hidden = false;
   try {
-    pendingImport = decodeConfig(m[1]);
+    pendingImport = decodeConfig(code);
     const names = pendingImport.workers.map((w) => w.name).join(', ');
-    $('#import-banner p').textContent = `Someone shared a shift setup with you (${names}). Import it? This replaces your current setup.`;
+    let text = `Someone shared a shift setup with you (${names}). Import it? This replaces your current setup.`;
+    // On iPhone a tapped link opens in Safari, which keeps its data apart from the Home Screen app
+    if (fromLink && !isInstalled()) {
+      text += ' If you use Shift Checker from your Home Screen, copy this link and paste it into Settings in that app instead.';
+    }
+    $('#import-banner p').textContent = text;
   } catch {
+    pendingImport = null;
     $('#import-banner p').textContent = 'This share link is damaged and cannot be imported.';
     $('#import-yes').hidden = true;
   }
   $('#import-banner').hidden = false;
+  window.scrollTo(0, 0);
 }
 
-function clearHash() {
-  history.replaceState(null, '', location.pathname + location.search);
+function checkImportLink() {
+  const code = shareCodeFrom(location.hash);
+  if (code) offerImport(code, true);
+}
+
+function importPasted() {
+  const input = $('#import-input');
+  const code = shareCodeFrom(input.value);
+  if (!code) {
+    $('#import-msg').textContent = 'That does not look like a Shift Checker share link.';
+    $('#import-msg').hidden = false;
+    return;
+  }
+  $('#import-msg').hidden = true;
+  input.value = '';
+  offerImport(code, false);
+}
+
+function closeImport() {
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   $('#import-banner').hidden = true;
   pendingImport = null;
 }
@@ -381,21 +458,35 @@ $('#workers-edit').addEventListener('change', onSettingsChange);
 $('#view-settings').addEventListener('click', onSettingsClick);
 $('#share-btn').onclick = share;
 
+$('#import-btn').onclick = importPasted;
+
 $('#import-yes').onclick = () => {
   if (pendingImport) {
     config = pendingImport;
     save();
   }
-  clearHash();
+  closeImport();
   render();
 };
-$('#import-no').onclick = clearHash;
+$('#import-no').onclick = closeImport;
+$('#notice-close').onclick = () => { $('#notice').hidden = true; };
 
-// Re-check "today" when the app comes back to the foreground on a new day
+// When the app comes back to the foreground on a new day, move on from yesterday
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) render();
+  if (document.hidden) return;
+  const t = today();
+  if (t !== lastToday) {
+    if (selected === lastToday) {
+      selected = t;
+      monthStart = t.slice(0, 8) + '01';
+    }
+    lastToday = t;
+  }
+  // Leave Settings alone so text being typed is not wiped
+  if (currentView() !== 'settings') render();
 });
 
+if (loadProblem) notice(loadProblem);
 checkImportLink();
 render();
 

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   addDays, daysBetween, shiftOn, dayStatus, bothOff, isOvernight, formatHours,
-  encodeConfig, decodeConfig, normalizeConfig, weekday, today,
+  encodeConfig, decodeConfig, normalizeConfig, weekday, today, busyOn, cleanTime, shareCodeFrom,
 } from '../shifts.js';
 
 const D = { label: 'Day', start: '07:00', end: '19:00' };
@@ -69,6 +69,16 @@ test('bothOff', () => {
   assert.equal(bothOff([fourOnFourOff, alwaysOff], '2026-01-05'), false);
 });
 
+test('the morning after a night shift is not a day off', () => {
+  // B's second night is 4 Jan, finishing 07:00 on 5 Jan
+  assert.equal(shiftOn(dn, '2026-01-05'), null);
+  assert.equal(busyOn(dn, '2026-01-05'), true);
+  assert.equal(busyOn(dn, '2026-01-06'), false);
+  const alwaysOff = { name: 'C', anchorDate: '2026-01-01', cycle: [null], exceptions: {} };
+  assert.equal(bothOff([dn, alwaysOff], '2026-01-05'), false);
+  assert.equal(bothOff([dn, alwaysOff], '2026-01-06'), true);
+});
+
 test('share encoding round-trips, including non-ASCII names', () => {
   const cfg = normalizeConfig({ workers: [{ ...fourOnFourOff, name: 'Siân 👩‍⚕️', colour: '#ff0000' }, dn] });
   const s = encodeConfig(cfg);
@@ -84,6 +94,30 @@ test('normalizeConfig rejects junk and cleans bad fields', () => {
   assert.equal(c.workers[0].colour, '#3b82f6');
   assert.equal(c.workers[0].cycle[0], null);
   assert.deepEqual(Object.keys(c.workers[0].exceptions), ['2026-01-01']);
+});
+
+test('normalizeConfig skips bad worker entries instead of failing', () => {
+  const c = normalizeConfig({ workers: [null, 'x', [], { ...dn, exceptions: null }] });
+  assert.equal(c.workers.length, 1);
+  assert.equal(c.workers[0].name, 'B');
+  assert.deepEqual(c.workers[0].exceptions, {});
+  assert.throws(() => normalizeConfig({ workers: [null] }));
+});
+
+test('cleanTime accepts HH:MM and drops seconds', () => {
+  assert.equal(cleanTime('07:00'), '07:00');
+  assert.equal(cleanTime('07:00:00'), '07:00');
+  assert.equal(cleanTime('7am'), null);
+  assert.equal(cleanTime(''), null);
+  assert.equal(normalizeConfig({ workers: [{ cycle: [{ label: 'D', start: '07:00:00', end: '19:00' }] }] }).workers[0].cycle[0].start, '07:00');
+});
+
+test('shareCodeFrom reads a pasted link or a bare code', () => {
+  const code = encodeConfig({ workers: [dn] });
+  assert.equal(shareCodeFrom(`https://x.github.io/shift-checker/#setup=${code}`), code);
+  assert.equal(shareCodeFrom(`  Here you go: https://x/#setup=${code} `), code);
+  assert.equal(shareCodeFrom(code), code);
+  assert.equal(shareCodeFrom('hello'), null);
 });
 
 test('weekday and today helpers', () => {

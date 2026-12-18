@@ -17,4 +17,6 @@ Data stays on each phone (localStorage). Nothing is sent to a server.
 Push to a GitHub repo, then go to Settings → Pages and deploy from the `main` branch root.
 On the iPhone, open the URL in Safari, tap Share, then "Add to Home Screen".
 
-When files change, bump `VERSION` in `sw.js` so phones fetch the new copy. Installed apps update the next time they are opened.
+Bump `VERSION` in `sw.js` on every deploy. Phones show the cached copy first and fetch the new files in the background, so an update appears the second time the app is opened.
+
+On iPhone, a tapped share link opens in Safari, which keeps its data apart from the Home Screen app. To import into the installed app, paste the link into Settings → Import a shared setup.

@@ -1,6 +1,6 @@
 // Offline support: serve from cache straight away, refresh the cache in the background.
 // Bump VERSION when files are added or renamed.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `shift-checker-${VERSION}`;
 const FILES = [
   './', 'index.html', 'style.css', 'app.js', 'shifts.js', 'manifest.webmanifest',
@@ -25,11 +25,13 @@ self.addEventListener('fetch', (e) => {
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(e.request, { ignoreSearch: true });
       const fresh = fetch(e.request)
-        .then((res) => {
-          if (res.ok) cache.put(e.request, res.clone());
+        .then(async (res) => {
+          if (res.ok) await cache.put(e.request, res.clone());
           return res;
         })
         .catch(() => cached);
+      // Keep the worker alive until the background refresh is stored, or iOS may stop it first
+      e.waitUntil(fresh);
       return cached || fresh;
     }),
   );
