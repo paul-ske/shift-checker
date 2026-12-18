@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Shift Checker</title>
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Shifts">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Shift Checker</h1>
+  </header>
+
+  <div id="import-banner" class="banner import" hidden>
+    <p>Someone shared a shift setup with you. Import it? This replaces your current setup.</p>
+    <div class="row">
+      <button id="import-yes" class="primary">Import</button>
+      <button id="import-no">Ignore</button>
+    </div>
+  </div>
+
+  <main>
+    <section id="view-day" class="view">
+      <div class="date-nav">
+        <button id="prev-day" class="icon" aria-label="Previous day">‹</button>
+        <label class="date-pick">
+          <span id="day-title"></span>
+          <input type="date" id="date-input" aria-label="Choose a date">
+        </label>
+        <button id="next-day" class="icon" aria-label="Next day">›</button>
+      </div>
+      <button id="today-btn" class="link">Today</button>
+      <div id="both-off" class="banner good" hidden>Both off this day</div>
+      <div id="cards"></div>
+    </section>
+
+    <section id="view-month" class="view" hidden>
+      <div class="date-nav">
+        <button id="prev-month" class="icon" aria-label="Previous month">‹</button>
+        <span id="month-title" class="month-title"></span>
+        <button id="next-month" class="icon" aria-label="Next month">›</button>
+      </div>
+      <div id="legend" class="legend"></div>
+      <div class="grid weekdays"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+      <div id="month-grid" class="grid"></div>
+    </section>
+
+    <section id="view-settings" class="view" hidden>
+      <div id="workers-edit"></div>
+      <div class="card">
+        <h2>Share or back up</h2>
+        <p class="muted">Creates a link containing your whole setup. Anyone who opens it can import it.</p>
+        <button id="share-btn" class="primary">Share setup</button>
+        <p id="share-out" class="muted small" hidden></p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="day" class="active">Day</button>
+    <button data-view="month">Month</button>
+    <button data-view="settings">Settings</button>
+  </nav>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
